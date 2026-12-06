@@ -4,7 +4,7 @@ defmodule Tymeslot.Bookings.RescheduleSharedAvailabilityTest do
   recovered from the guest list and have to be free for the new time too.
   """
 
-  use Tymeslot.DataCase, async: false
+  use Tymeslot.DataCase, async: true
 
   @moduletag :bookings
 

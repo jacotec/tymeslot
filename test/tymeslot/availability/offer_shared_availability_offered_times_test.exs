@@ -10,7 +10,7 @@ defmodule Tymeslot.Availability.OfferSharedAvailabilityOfferedTimesTest do
   offered time would look free for them too.
   """
 
-  use Tymeslot.DataCase, async: false
+  use Tymeslot.DataCase, async: true
 
   @moduletag :availability
   @moduletag :bookings

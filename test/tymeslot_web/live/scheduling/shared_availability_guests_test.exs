@@ -5,7 +5,7 @@ defmodule TymeslotWeb.Live.Scheduling.SharedAvailabilityGuestsTest do
   cannot take part shows an error instead of the flow, in every theme.
   """
 
-  use TymeslotWeb.ConnCase, async: false
+  use TymeslotWeb.ConnCase, async: true
 
   @moduletag :scheduling
 

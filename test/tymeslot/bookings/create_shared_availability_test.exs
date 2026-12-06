@@ -7,7 +7,7 @@ defmodule Tymeslot.Bookings.CreateSharedAvailabilityTest do
   hosted-booking and guest rules without a calendar provider in the way.
   """
 
-  use Tymeslot.DataCase, async: false
+  use Tymeslot.DataCase, async: true
 
   @moduletag :bookings
 
