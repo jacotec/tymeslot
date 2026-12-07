@@ -57,7 +57,8 @@ defmodule Tymeslot.Availability.SharedOffer do
   end
 
   defp guest_events(guest, date, request, moving) do
-    with {:ok, events} <- HostCalendar.booking_window(%{request | profile: guest.profile}, date) do
+    with {:ok, events} <-
+           HostCalendar.for_window(%{request | profile: guest.profile}, {date, date}) do
       {:ok, SharedAvailability.exclude_event(events, Moving.uid(moving))}
     end
   end
