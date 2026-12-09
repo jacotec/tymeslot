@@ -30,7 +30,7 @@ defmodule Tymeslot.Scheduling.SharedAvailability do
   """
 
   alias Tymeslot.Auth.UserQueries
-  alias Tymeslot.Availability.{Calculate, Schedules, TimeSlots}
+  alias Tymeslot.Availability.{Calculate, Schedules}
   alias Tymeslot.Bookings.Validation
   alias Tymeslot.Emails.RecipientLocale
   alias Tymeslot.Infrastructure.Logging.LogFormat
@@ -43,6 +43,7 @@ defmodule Tymeslot.Scheduling.SharedAvailability do
   alias Tymeslot.Profiles
   alias Tymeslot.Profiles.ProfileQueries
   alias Tymeslot.Scheduling.LinkAccessPolicy
+  alias Tymeslot.Utils.DateTimeUtils
 
   require Logger
 
@@ -499,7 +500,7 @@ defmodule Tymeslot.Scheduling.SharedAvailability do
   defp slot_time(%DateTime{hour: hour, minute: minute}), do: {hour, minute}
 
   defp slot_time(label) when is_binary(label) do
-    %Time{hour: hour, minute: minute} = TimeSlots.parse_time_slot(label)
+    {:ok, %Time{hour: hour, minute: minute}} = DateTimeUtils.parse_time_string(label)
     {hour, minute}
   end
 end
