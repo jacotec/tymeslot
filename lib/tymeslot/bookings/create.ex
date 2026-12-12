@@ -15,6 +15,7 @@ defmodule Tymeslot.Bookings.Create do
     CalendarCheck,
     CreateGroup,
     Errors,
+    GuestBudget,
     MeetingAttributes,
     ScheduleCheck,
     Validation
@@ -94,8 +95,11 @@ defmodule Tymeslot.Bookings.Create do
     with {:ok, booking_data} <- Prepare.booking_data(meeting_params, form_data),
          {:ok, booking_data} <- put_shared_availability_guests(booking_data, meeting_params),
          :ok <- Prepare.validate_custom_field_answers(booking_data),
-         {:ok, :validated} <- validate_booking(booking_data) do
-      create_meeting_and_all_side_effects_atomically(booking_data, opts)
+         {:ok, :validated} <- validate_booking(booking_data),
+         :ok <- GuestBudget.reserve(booking_data) do
+      booking_data
+      |> create_meeting_and_all_side_effects_atomically(opts)
+      |> GuestBudget.settle(booking_data)
     else
       {:error, reason} -> {:error, Errors.classify_error(reason)}
     end
