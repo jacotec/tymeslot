@@ -52,8 +52,7 @@ defmodule TymeslotWeb.Live.Scheduling.Handlers.BookingSubmissionHandlerComponent
   alias TymeslotWeb.Live.Scheduling.BookingConfig
   alias TymeslotWeb.Live.Scheduling.Handlers.BookingErrorMessage
   alias TymeslotWeb.Live.Scheduling.Handlers.BookingGuards
-  alias TymeslotWeb.Live.Scheduling.PreviewMode
-  alias TymeslotWeb.Live.Scheduling.SharedAvailabilityGuests
+  alias TymeslotWeb.Live.Scheduling.{PreviewMode, SharedAvailabilityGuests}
   alias TymeslotWeb.Live.Shared.Flash
   alias TymeslotWeb.Themes.Shared.BookingLocation
   alias TymeslotWeb.Themes.Shared.Journey.Facts.Series
@@ -351,8 +350,6 @@ defmodule TymeslotWeb.Live.Scheduling.Handlers.BookingSubmissionHandlerComponent
       organizer_user_id: socket.assigns[:organizer_user_id]
     ]
 
-    # The page shows why a `with` link can't be booked and offers nothing to
-    # submit; a submit arriving anyway must not book without the users named.
     case SharedAvailabilityGuests.blocked?(socket) || booking_orchestrator(socket) do
       true ->
         handle_booking_error(socket, :booking_failed)

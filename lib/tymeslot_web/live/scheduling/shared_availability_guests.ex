@@ -116,7 +116,11 @@ defmodule TymeslotWeb.Live.Scheduling.SharedAvailabilityGuests do
     end
   end
 
-  @doc "Whether the link cannot be booked as it stands (`:shared_availability_error`)."
+  @doc """
+  Whether the link cannot be booked as it stands (`:shared_availability_error`).
+  The page then offers nothing to submit, and a submit arriving anyway is
+  refused rather than booked without the users the link names.
+  """
   @spec blocked?(Phoenix.LiveView.Socket.t()) :: boolean()
   def blocked?(socket), do: is_binary(socket.assigns[:shared_availability_error])
 
