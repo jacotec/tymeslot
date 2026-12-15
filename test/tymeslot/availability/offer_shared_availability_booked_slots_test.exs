@@ -29,8 +29,8 @@ defmodule Tymeslot.Availability.OfferSharedAvailabilityBookedSlotsTest do
   import Mox
   import Tymeslot.AvailabilityTestHelpers
 
+  alias Tymeslot.Availability.Cache
   alias Tymeslot.Availability.Offer
-  alias Tymeslot.Infrastructure.AvailabilityCache
   alias Tymeslot.Scheduling.SharedAvailability
   alias Tymeslot.TestMocks
 
@@ -41,7 +41,7 @@ defmodule Tymeslot.Availability.OfferSharedAvailabilityBookedSlotsTest do
   setup do
     TestMocks.setup_all_mocks()
     TestMocks.stub_no_calendar_events()
-    AvailabilityCache.clear_all()
+    Cache.clear_all()
 
     %{user: host, profile: profile} =
       create_bookable_profile(profile: %{username: "marco"}, timezone: @timezone)
@@ -122,7 +122,7 @@ defmodule Tymeslot.Availability.OfferSharedAvailabilityBookedSlotsTest do
   end
 
   defp slots(context) do
-    AvailabilityCache.clear_all()
+    Cache.clear_all()
 
     {:ok, slots} =
       context
@@ -133,7 +133,7 @@ defmodule Tymeslot.Availability.OfferSharedAvailabilityBookedSlotsTest do
   end
 
   defp range_slots(context, date) do
-    AvailabilityCache.clear_all()
+    Cache.clear_all()
 
     {:ok, week} =
       context
@@ -144,7 +144,7 @@ defmodule Tymeslot.Availability.OfferSharedAvailabilityBookedSlotsTest do
   end
 
   defp days(context, start_date, end_date) do
-    AvailabilityCache.clear_all()
+    Cache.clear_all()
 
     {:ok, days} =
       context

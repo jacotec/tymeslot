@@ -19,9 +19,9 @@ defmodule Tymeslot.Availability.OfferSharedAvailabilityOfferedTimesTest do
   import Tymeslot.AvailabilityTestHelpers
   import Tymeslot.Factory
 
+  alias Tymeslot.Availability.Cache
   alias Tymeslot.Availability.Offer
   alias Tymeslot.Bookings.Create
-  alias Tymeslot.Infrastructure.AvailabilityCache
   alias Tymeslot.MeetingTypes.OfferedTimes
   alias Tymeslot.Scheduling.SharedAvailability
 
@@ -37,7 +37,7 @@ defmodule Tymeslot.Availability.OfferSharedAvailabilityOfferedTimesTest do
       {:ok, []}
     end)
 
-    AvailabilityCache.clear_all()
+    Cache.clear_all()
 
     # Open on no weekday: only the offered times can put anything on offer.
     %{user: host, profile: profile} =
@@ -82,7 +82,7 @@ defmodule Tymeslot.Availability.OfferSharedAvailabilityOfferedTimesTest do
   end
 
   defp offered(ctx, guests) do
-    AvailabilityCache.clear_all()
+    Cache.clear_all()
 
     request = %{
       profile: ctx.profile,
