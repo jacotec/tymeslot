@@ -20,10 +20,11 @@ defmodule Tymeslot.Availability.OfferSharedAvailabilityBookedSlotsTest do
   only place the booking shows.
   """
 
-  use Tymeslot.DataCase, async: true
+  use Tymeslot.DataCase, async: false
 
   @moduletag :availability
   @moduletag :bookings
+  @moduletag sync: :global_state
 
   import Mox
   import Tymeslot.AvailabilityTestHelpers
