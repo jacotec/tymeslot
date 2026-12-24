@@ -17,7 +17,8 @@ defmodule Tymeslot.Scheduling.SharedAvailability do
   shortest advance booking window.
 
   Only users with a bookable public page can be named, and only on a meeting
-  type that allows guests and is not a group type (`meeting_type_allowed?/1`):
+  type that allows guests, is not a group type and can be booked as a single
+  session (`meeting_type_allowed?/1`):
   a link then reveals nothing about a user that their own booking page does
   not already show, and the host decides per meeting type whether guests may
   join at all.
@@ -29,8 +30,9 @@ defmodule Tymeslot.Scheduling.SharedAvailability do
   were added.
   """
 
+  alias Tymeslot.AppEnv
   alias Tymeslot.Auth.UserQueries
-  alias Tymeslot.Availability.{Calculate, Schedules}
+  alias Tymeslot.Availability.{Bookability, Calculate, Schedules}
   alias Tymeslot.Bookings.Validation
   alias Tymeslot.Emails.RecipientLocale
   alias Tymeslot.Infrastructure.Logging.LogFormat
@@ -40,6 +42,7 @@ defmodule Tymeslot.Scheduling.SharedAvailability do
   alias Tymeslot.Meetings.Guests
   alias Tymeslot.Meetings.MeetingSchema
   alias Tymeslot.MeetingTypes
+  alias Tymeslot.MeetingTypes.SeriesAccess
   alias Tymeslot.Profiles
   alias Tymeslot.Profiles.ProfileQueries
   alias Tymeslot.Scheduling.LinkAccessPolicy
@@ -48,6 +51,9 @@ defmodule Tymeslot.Scheduling.SharedAvailability do
   require Logger
 
   @query_param "with"
+
+  # As long as the host's own calendars get on submit (`Bookings.CalendarCheck`).
+  @default_fetch_timeout_ms 10_000
 
   defmodule Guest do
     @moduledoc "A Tymeslot user whose availability a booking is checked against."
@@ -130,12 +136,17 @@ defmodule Tymeslot.Scheduling.SharedAvailability do
   Whether a booking of `meeting_type` can name other users. They join it as
   guests, so the type has to allow guests. A group type cannot: its slots are
   shared by every participant, and a seat is booked without the named users'
-  availability being checked.
+  availability being checked. Nor can a type booked only as a series, which
+  takes no guests.
   """
   @spec meeting_type_allowed?(map() | nil) :: boolean()
   def meeting_type_allowed?(%{allow_guests: true, max_participants: max})
       when is_integer(max) and max > 1,
       do: false
+
+  def meeting_type_allowed?(%{allow_guests: true, series_mode: mode} = meeting_type)
+      when not is_nil(mode),
+      do: SeriesAccess.single_allowed?(meeting_type)
 
   def meeting_type_allowed?(%{allow_guests: true}), do: true
   def meeting_type_allowed?(_meeting_type), do: false
@@ -178,8 +189,11 @@ defmodule Tymeslot.Scheduling.SharedAvailability do
   end
 
   @doc """
-  An `t:events_fetcher/0` that reads each guest's calendar live, with a five
-  second limit, as the host's calendar is read on submit.
+  An `t:events_fetcher/0` that reads each guest's calendar live, as the
+  host's is read on submit (`Tymeslot.Bookings.CalendarCheck`): within the same
+  time limit, through the same "treat as" choices, and over a day either side
+  of the date. The date is the booker's, while the calendars are asked for
+  whole UTC days, and the slot can lie in the neighbouring one.
 
   Events with the UID `exclude_uid` are left out. When a booking is
   rescheduled, the invitation a guest accepted into their own calendar carries
@@ -189,16 +203,32 @@ defmodule Tymeslot.Scheduling.SharedAvailability do
   """
   @spec fresh_events_fetcher(String.t() | nil) :: events_fetcher()
   def fresh_events_fetcher(exclude_uid \\ nil) do
+    timeout_ms =
+      AppEnv.get_env(:tymeslot, :calendar_check_timeout_ms, @default_fetch_timeout_ms)
+
     fn guest, date ->
+      {from, to} = range = {Date.add(date, -1), Date.add(date, 1)}
+
       task =
-        Tasks.async(Tymeslot.TaskSupervisor, fn ->
-          CalendarEvents.get_events_for_range_fresh(guest.user_id, date, date)
+        Tasks.async_nolink(Tymeslot.TaskSupervisor, fn ->
+          CalendarEvents.get_events_for_range_fresh(guest.user_id, from, to)
         end)
 
-      case Task.yield(task, 5_000) || Task.shutdown(task) do
-        {:ok, {:ok, events}} -> {:ok, exclude_event(events, exclude_uid)}
-        {:ok, {:error, _reason} = error} -> error
-        nil -> {:error, :timeout}
+      case Task.yield(task, timeout_ms) || Task.shutdown(task) do
+        {:ok, {:ok, events}} ->
+          {:ok,
+           events
+           |> Bookability.apply_to_busy(guest.user_id, range)
+           |> exclude_event(exclude_uid)}
+
+        {:ok, {:error, _reason} = error} ->
+          error
+
+        {:exit, _reason} ->
+          {:error, :fetch_crashed}
+
+        nil ->
+          {:error, :timeout}
       end
     end
   end
@@ -335,9 +365,9 @@ defmodule Tymeslot.Scheduling.SharedAvailability do
 
   Re-derives each guest's offer for the slot and checks it against their
   calendar and the bookings they host. Returns `{:error, :slot_unavailable}`
-  for the first guest who cannot attend, and passes a calendar read failure
-  through as `{:error, reason}`, for the caller to treat the same way it treats
-  the host's.
+  for the first guest who cannot attend, and `{:error, :availability_unverifiable}`
+  when a guest's calendar could not be read in full, whatever the reason: as
+  with the host's, an unread calendar is no evidence that they are free.
   """
   @spec validate_guests_available(
           [Guest.t()],
@@ -347,7 +377,7 @@ defmodule Tymeslot.Scheduling.SharedAvailability do
           String.t(),
           map(),
           events_fetcher()
-        ) :: :ok | {:error, term()}
+        ) :: :ok | {:error, :slot_unavailable | :availability_unverifiable}
   def validate_guests_available(
         guests,
         date,
@@ -376,9 +406,19 @@ defmodule Tymeslot.Scheduling.SharedAvailability do
         {:cont, :ok}
       else
         {:ok, false} -> {:halt, {:error, :slot_unavailable}}
-        {:error, _reason} = error -> {:halt, error}
+        {:error, :slot_unavailable} = error -> {:halt, error}
+        {:error, reason} -> {:halt, refuse_unread(reason, guest)}
       end
     end)
+  end
+
+  defp refuse_unread(reason, guest) do
+    Logger.warning("Guest availability could not be verified, refusing booking",
+      reason: LogFormat.reason(reason),
+      user_id: guest.user_id
+    )
+
+    {:error, :availability_unverifiable}
   end
 
   @doc """
@@ -387,37 +427,23 @@ defmodule Tymeslot.Scheduling.SharedAvailability do
   calendar and hosted bookings, with the meeting's own invitation left out of
   their calendars (`fresh_events_fetcher/1`).
 
-  A guest who cannot attend, or a calendar that reported an incomplete busy
-  set, answers `{:error, :slot_taken}`. A calendar that cannot be read at all
-  lets the reschedule through, as `Bookings.Create` does for a new booking.
+  A guest who cannot attend answers `{:error, :slot_taken}`, and a calendar
+  that could not be read in full `{:error, :availability_unverifiable}`.
   """
   @spec validate_reschedule(
           [Guest.t()],
           MeetingSchema.t(),
           {Date.t(), DateTime.t(), DateTime.t(), String.t()},
           map()
-        ) :: :ok | {:error, :slot_taken}
+        ) :: :ok | {:error, :slot_taken | :availability_unverifiable}
   def validate_reschedule([], _meeting, _slot, _config), do: :ok
 
   def validate_reschedule(guests, meeting, {date, start_dt, end_dt, user_tz}, config) do
     fetcher = fresh_events_fetcher(meeting.calendar_uid)
 
-    case validate_guests_available(guests, date, start_dt, end_dt, user_tz, config, fetcher) do
-      :ok ->
-        :ok
-
-      {:error, reason}
-      when reason in [:slot_unavailable, :some_calendars_unavailable, :all_calendars_unavailable] ->
-        {:error, :slot_taken}
-
-      {:error, reason} ->
-        Logger.warning("Guest calendar availability check failed, proceeding with reschedule",
-          reason: LogFormat.reason(reason),
-          meeting_id: meeting.id
-        )
-
-        :ok
-    end
+    with {:error, :slot_unavailable} <-
+           validate_guests_available(guests, date, start_dt, end_dt, user_tz, config, fetcher),
+         do: {:error, :slot_taken}
   end
 
   @doc """
@@ -428,6 +454,21 @@ defmodule Tymeslot.Scheduling.SharedAvailability do
   @spec merge_guest_emails([Guest.t()], [String.t()]) :: [String.t()]
   def merge_guest_emails(guests, booker_emails) do
     Enum.map(guests, & &1.email) ++ (booker_emails || [])
+  end
+
+  @doc """
+  The addresses a booking invites: the users named in the link and those the
+  booker typed in, `emails`, which `Tymeslot.Bookings.BookerGuests` has cut to
+  the meeting type's limit. The named users come on top of that limit, so only
+  the hard cap on a booking's guests applies to them all.
+  """
+  @spec with_named_guests([Guest.t()], [String.t()], String.t() | nil) :: [String.t()]
+  def with_named_guests([], emails, _booker_email), do: emails
+
+  def with_named_guests(guests, emails, booker_email) do
+    guests
+    |> merge_guest_emails(emails)
+    |> Guests.sanitize_emails(booker_email, Guests.max_guests())
   end
 
   @doc """

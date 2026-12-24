@@ -78,6 +78,18 @@ defmodule Tymeslot.Bookings.RescheduleSharedAvailabilityTest do
              Reschedule.execute(ctx.meeting.uid, new_params(ctx, "14:00"), ctx.host.id)
   end
 
+  test "refuses the move when the guest user's calendar cannot be read", ctx do
+    michael_id = ctx.michael.id
+
+    stub(Tymeslot.CalendarMock, :get_events_for_range_fresh, fn
+      ^michael_id, _start, _end -> {:error, :timeout}
+      _user_id, _start, _end -> {:ok, []}
+    end)
+
+    assert {:error, :availability_unverifiable} =
+             Reschedule.execute(ctx.meeting.uid, new_params(ctx, "14:00"), ctx.host.id)
+  end
+
   test "does not treat the booking's own invitation in the guest's calendar as a conflict", ctx do
     busy_start = DateTime.new!(ctx.date, ~T[14:00:00], "Etc/UTC")
 

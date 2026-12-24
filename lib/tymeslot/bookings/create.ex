@@ -4,8 +4,6 @@ defmodule Tymeslot.Bookings.Create do
   Combines validation, policy enforcement, and side effects.
   """
 
-  require Logger
-
   alias Tymeslot.Availability
   alias Tymeslot.Availability.Schedules
 
@@ -26,7 +24,6 @@ defmodule Tymeslot.Bookings.Create do
   alias Tymeslot.Bookings.Create.Prepare
   alias Tymeslot.Bookings.Create.VerifiedBooking
   alias Tymeslot.Bookings.Telemetry
-  alias Tymeslot.Infrastructure.Logging.LogFormat
   alias Tymeslot.Meetings.BookingLimits.Checker
   alias Tymeslot.Meetings.EmailVerification
   alias Tymeslot.Meetings.PlannedSessions
@@ -188,7 +185,7 @@ defmodule Tymeslot.Bookings.Create do
   end
 
   # Users named in the link join as guests, so a meeting type without guests,
-  # or a group type, cannot take them (`SharedAvailability.meeting_type_allowed?/1`).
+  # for one, cannot take them (`SharedAvailability.meeting_type_allowed?/1`).
   # The booking page already refuses such a type; this is the server-side half.
   defp validate_shared_availability_guests_allowed(
          %{shared_availability_guests: [_first | _rest]} = data
@@ -202,40 +199,23 @@ defmodule Tymeslot.Bookings.Create do
 
   # Every user named in the link has to be free as well: on their own schedule,
   # in their calendar and in the bookings they host. A guest's calendar that
-  # cannot be read is treated exactly like the host's in
-  # `validate_calendar_availability/2`: a conflict or an incomplete busy set
-  # refuses, a transport failure lets the booking through.
+  # cannot be read refuses the booking, exactly as the host's does in
+  # `validate_calendar_availability/2`.
   defp validate_shared_availability(%{shared_availability_guests: []}, _config, _fetcher),
     do: {:ok, :validated}
 
   defp validate_shared_availability(booking_data, config, fetcher) do
-    case SharedAvailability.validate_guests_available(
-           booking_data.shared_availability_guests,
-           booking_data.date,
-           booking_data.start_datetime,
-           booking_data.end_datetime,
-           booking_data.user_timezone,
-           config,
-           fetcher
-         ) do
-      :ok ->
-        {:ok, :validated}
-
-      {:error, :slot_unavailable} ->
-        {:error, :slot_unavailable}
-
-      {:error, reason} when reason in [:some_calendars_unavailable, :all_calendars_unavailable] ->
-        {:error, :availability_unverifiable}
-
-      {:error, reason} ->
-        Logger.warning(
-          "Guest calendar availability check failed, proceeding with booking",
-          reason: LogFormat.reason(reason),
-          organizer_user_id: booking_data.organizer_user_id
-        )
-
-        {:ok, :validated}
-    end
+    with :ok <-
+           SharedAvailability.validate_guests_available(
+             booking_data.shared_availability_guests,
+             booking_data.date,
+             booking_data.start_datetime,
+             booking_data.end_datetime,
+             booking_data.user_timezone,
+             config,
+             fetcher
+           ),
+         do: {:ok, :validated}
   end
 
   # A direct load of `/:username/:slug/book` performs no step transition, so
@@ -276,10 +256,9 @@ defmodule Tymeslot.Bookings.Create do
   end
 
   # The refusal policy lives in `CalendarCheck.enforce/3`, shared with the
-  # reschedule submit: a clash and an unreadable busy set both refuse (a clash
-  # classifies as `:slot_taken`, returning the booker to the schedule step; an
-  # unreadable busy set as `:availability_unverifiable`), while a transport
-  # failure proceeds.
+  # reschedule submit: a clash classifies as `:slot_taken`, returning the
+  # booker to the schedule step, and calendars that could not be read as
+  # `:availability_unverifiable`.
   defp validate_calendar_availability(booking_data, config) do
     case CalendarCheck.enforce(booking_data, config, calendar_check_opts(booking_data)) do
       :ok -> {:ok, :validated}
@@ -310,8 +289,7 @@ defmodule Tymeslot.Bookings.Create do
         PaidBooking.create(meeting_attrs, booking_data,
           create_meeting: &Persist.create_meeting/1,
           create_guests: &Persist.create_guests/2,
-          classify_error: &Errors.classify_creation_error(&1, booking_data),
-          on_created: &Telemetry.booking_created/0
+          classify_error: &Errors.classify_creation_error(&1, booking_data)
         )
 
       EmailVerification.required?(Map.get(booking_data, :meeting_type)) ->
@@ -356,10 +334,13 @@ defmodule Tymeslot.Bookings.Create do
   defp map_transaction_result({:ok, {meeting, pending_integrations}}, _booking_data) do
     :ok = Activation.after_commit(pending_integrations)
     Availability.changed(meeting.organizer_user_id)
-    Telemetry.booking_created()
+    Telemetry.booking_created(:one_to_one, created_gate(meeting))
     {:ok, meeting}
   end
 
   defp map_transaction_result({:error, reason}, booking_data),
     do: {:error, Errors.classify_creation_error(reason, booking_data)}
+
+  defp created_gate(%{status: :awaiting_approval}), do: :approval
+  defp created_gate(_confirmed), do: :none
 end

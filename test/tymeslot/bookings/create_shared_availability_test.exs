@@ -16,10 +16,12 @@ defmodule Tymeslot.Bookings.CreateSharedAvailabilityTest do
 
   alias Ecto.Changeset
   alias Tymeslot.Bookings.Create
+  alias Tymeslot.BookingSeries
   alias Tymeslot.Meetings.Guests
   alias Tymeslot.Profiles
   alias Tymeslot.Profiles.ProfileSchema
   alias Tymeslot.Repo
+  alias Tymeslot.Security.RateLimiter
 
   @afternoon %{is_available: true, start_time: ~T[13:00:00], end_time: ~T[17:00:00]}
 
@@ -126,6 +128,156 @@ defmodule Tymeslot.Bookings.CreateSharedAvailabilityTest do
 
     assert {:error, :slot_taken} =
              Create.execute(params(ctx, "14:00"), @form)
+  end
+
+  test "charges the named user's invitation to the host's sending budget", ctx do
+    before = RateLimiter.remaining(:sending_budget_new, ctx.host.id)
+
+    assert {:ok, _meeting} =
+             Create.execute(
+               params(ctx, "14:00", %{guest_emails: ["friend@example.com"]}),
+               @form
+             )
+
+    assert RateLimiter.remaining(:sending_budget_new, ctx.host.id) == before - 2
+  end
+
+  test "refuses to invite the named user on a spent sending budget", ctx do
+    :ok = RateLimiter.consume(:sending_budget_new, ctx.host.id, 30)
+
+    assert {:error, :guests_over_sending_limit} = Create.execute(params(ctx, "14:00"), @form)
+  end
+
+  test "keeps the named user beyond the meeting type's guest limit", ctx do
+    limited =
+      insert(:meeting_type,
+        user: ctx.host,
+        allow_guests: true,
+        max_guests_per_booking: 1,
+        duration_minutes: 30
+      )
+
+    assert {:ok, meeting} =
+             Create.execute(
+               params(ctx, "14:00", %{
+                 meeting_type_id: limited.id,
+                 guest_emails: ["friend@example.com", "other@example.com"]
+               }),
+               @form
+             )
+
+    emails = meeting.id |> Guests.list_for_meeting() |> Enum.map(& &1.email) |> Enum.sort()
+    assert emails == Enum.sort([ctx.michael.email, "friend@example.com"])
+  end
+
+  test "invites the named user on a type that asks for a number of guests", ctx do
+    by_number =
+      insert(:meeting_type,
+        user: ctx.host,
+        allow_guests: true,
+        guest_mode: :number,
+        duration_minutes: 30
+      )
+
+    assert {:ok, meeting} =
+             Create.execute(
+               params(ctx, "14:00", %{
+                 meeting_type_id: by_number.id,
+                 guest_count: 2,
+                 guest_emails: ["friend@example.com"]
+               }),
+               @form
+             )
+
+    assert meeting.unnamed_guests == 2
+    assert [%{email: email}] = Guests.list_for_meeting(meeting.id)
+    assert email == ctx.michael.email
+  end
+
+  test "refuses the booking when the named user's calendar cannot be read", ctx do
+    michael_id = ctx.michael.id
+
+    Mox.stub(Tymeslot.CalendarMock, :get_events_for_range_fresh, fn
+      ^michael_id, _from, _to -> {:error, :timeout}
+      _user_id, _from, _to -> {:ok, []}
+    end)
+
+    assert {:error, :availability_unverifiable} = Create.execute(params(ctx, "14:00"), @form)
+  end
+
+  test "reads the named user's calendar on the UTC day the time falls on", ctx do
+    # 03:00 in Auckland is the afternoon of the previous day in UTC.
+    timezone = "Pacific/Auckland"
+    start = DateTime.new!(ctx.date, ~T[03:00:00], timezone)
+    utc_start = DateTime.shift_zone!(start, "Etc/UTC")
+    michael_id = ctx.michael.id
+    assert Date.before?(DateTime.to_date(utc_start), ctx.date)
+
+    Mox.stub(Tymeslot.CalendarMock, :get_events_for_range_fresh, fn
+      ^michael_id, from, to ->
+        if DateTime.to_date(utc_start) in Date.range(from, to),
+          do:
+            {:ok,
+             [
+               %{
+                 uid: "busy",
+                 start_time: utc_start,
+                 end_time: DateTime.add(utc_start, 30, :minute)
+               }
+             ]},
+          else: {:ok, []}
+
+      _user_id, _from, _to ->
+        {:ok, []}
+    end)
+
+    assert {:error, :slot_taken} =
+             Create.execute(params(ctx, "03:00", %{user_timezone: timezone}), @form)
+  end
+
+  describe "a type booked as a series" do
+    setup ctx do
+      attrs = [
+        user: ctx.host,
+        allow_guests: true,
+        duration_minutes: 30,
+        series_mode: :recurring,
+        series_frequency: :weekly,
+        series_interval: 1,
+        series_min_occurrences: 2,
+        series_max_occurrences: 12
+      ]
+
+      %{series_attrs: attrs}
+    end
+
+    test "is refused, since a series takes no guests", ctx do
+      type = insert(:meeting_type, ctx.series_attrs)
+      first_start = DateTime.new!(ctx.date, ~T[14:00:00], "Etc/UTC")
+
+      assert {:error, :guests_not_allowed_on_series} =
+               BookingSeries.book(
+                 %{
+                   duration: 30,
+                   user_timezone: "Etc/UTC",
+                   organizer_user_id: ctx.host.id,
+                   meeting_type_id: type.id,
+                   shared_availability_usernames: ["michael"],
+                   series: %{mode: :recurring, first_start: first_start, count: 2}
+                 },
+                 Map.put(@form, "message", "")
+               )
+    end
+
+    test "still books a single session where the host allows one", ctx do
+      type = insert(:meeting_type, [{:series_required, false} | ctx.series_attrs])
+
+      assert {:ok, meeting} =
+               Create.execute(params(ctx, "14:00", %{meeting_type_id: type.id}), @form)
+
+      assert [%{email: email}] = Guests.list_for_meeting(meeting.id)
+      assert email == ctx.michael.email
+    end
   end
 
   test "refuses a meeting type that does not allow guests", ctx do
