@@ -144,9 +144,10 @@ defmodule Tymeslot.Scheduling.SharedAvailability do
       when is_integer(max) and max > 1,
       do: false
 
-  def meeting_type_allowed?(%{allow_guests: true, series_mode: mode} = meeting_type)
-      when not is_nil(mode),
-      do: SeriesAccess.single_allowed?(meeting_type)
+  def meeting_type_allowed?(%{allow_guests: true, series_mode: nil}), do: true
+
+  def meeting_type_allowed?(%{allow_guests: true, series_mode: _mode} = meeting_type),
+    do: SeriesAccess.single_allowed?(meeting_type)
 
   def meeting_type_allowed?(%{allow_guests: true}), do: true
   def meeting_type_allowed?(_meeting_type), do: false
