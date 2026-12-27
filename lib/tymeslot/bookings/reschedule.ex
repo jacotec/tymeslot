@@ -48,6 +48,7 @@ defmodule Tymeslot.Bookings.Reschedule do
 
   alias Tymeslot.Availability.Schedules
   alias Tymeslot.BookingSeries
+  alias Tymeslot.Infrastructure.Logging.LogFormat
   alias Tymeslot.Meetings
   alias Tymeslot.Meetings.Approval
   alias Tymeslot.Meetings.ApprovalJobs
@@ -283,8 +284,17 @@ defmodule Tymeslot.Bookings.Reschedule do
       {:error, :booking_limit_reached} -> {:error, :booking_limit_reached}
       {:error, :meeting_not_found} -> {:error, :meeting_not_found}
       {:error, {:refused, reason}} -> {:error, reason}
-      {:error, _reason} -> {:error, :failed_to_update_meeting}
+      {:error, reason} -> failed(meeting, reason)
     end
+  end
+
+  defp failed(meeting, reason) do
+    Logger.warning("Failed to reschedule the meeting",
+      meeting_id: meeting.id,
+      reason: LogFormat.reason(reason)
+    )
+
+    {:error, :failed_to_update_meeting}
   end
 
   defp move_in_transaction(meeting, attrs, opts) do
@@ -518,8 +528,7 @@ defmodule Tymeslot.Bookings.Reschedule do
       {:error, :time_conflict} -> {:error, :slot_taken}
       {:error, :booking_limit_reached} -> {:error, :booking_limit_reached}
       {:error, :not_found} -> {:error, :meeting_not_found}
-      {:error, {:refused, _reason} = refused} -> {:error, refused}
-      {:error, _reason} -> {:error, :failed_to_update_meeting}
+      {:error, _reason} = error -> error
     end
   end
 
