@@ -561,7 +561,7 @@ msgstr "Altri partecipanti: %{names}"
 #: lib/tymeslot_web/live/scheduling/shared_availability_guests.ex
 #, elixir-autogen, elixir-format
 msgid "One of the participants named in this link isn’t available for booking. Please check the link."
-msgstr "Uno dei partecipanti indicati in questo link non è prenotabile. Controlla il link."
+msgstr "Uno dei partecipanti indicati in questo link non è prenotabile. <<Controlla|Controlli>> il link."
 
 #: lib/tymeslot_web/live/scheduling/shared_availability_guests.ex
 #, elixir-autogen, elixir-format

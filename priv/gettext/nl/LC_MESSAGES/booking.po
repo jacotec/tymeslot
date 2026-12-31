@@ -565,6 +565,7 @@ msgstr "Voorbeeldmodus: boekingen die <<je|u>> hier maakt, zijn gesimuleerd. Er 
 msgid "Additional participants: %{names}"
 msgstr "Andere deelnemers: %{names}"
 
+# one form
 #: lib/tymeslot_web/live/scheduling/shared_availability_guests.ex
 #, elixir-autogen, elixir-format
 msgid "One of the participants named in this link isn’t available for booking. Please check the link."
